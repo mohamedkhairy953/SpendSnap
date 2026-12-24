@@ -1,0 +1,57 @@
+CREATE TABLE ExpenseEntity (
+    id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    amount REAL NOT NULL,
+    currency TEXT NOT NULL DEFAULT 'EGP',
+    category TEXT NOT NULL,
+    raw_input TEXT NOT NULL DEFAULT '',
+    input_source TEXT NOT NULL DEFAULT 'TEXT',
+    created_at_epoch_ms INTEGER NOT NULL
+);
+
+CREATE INDEX expense_created_at_idx ON ExpenseEntity(created_at_epoch_ms DESC);
+CREATE INDEX expense_category_idx ON ExpenseEntity(category);
+
+CREATE TABLE AppSettingEntity (
+    setting_key TEXT NOT NULL PRIMARY KEY,
+    setting_value TEXT NOT NULL
+);
+
+selectAllExpenses:
+SELECT * FROM ExpenseEntity
+ORDER BY created_at_epoch_ms DESC, id DESC;
+
+selectExpensesBetween:
+SELECT * FROM ExpenseEntity
+WHERE created_at_epoch_ms >= :startEpochMs AND created_at_epoch_ms < :endEpochMs
+ORDER BY created_at_epoch_ms DESC, id DESC;
+
+selectExpenseById:
+SELECT * FROM ExpenseEntity
+WHERE id = :id;
+
+insertExpense:
+INSERT INTO ExpenseEntity(title, amount, currency, category, raw_input, input_source, created_at_epoch_ms)
+VALUES (?, ?, ?, ?, ?, ?, ?);
+
+lastInsertRowId:
+SELECT last_insert_rowid();
+
+updateExpense:
+UPDATE ExpenseEntity
+SET title = ?, amount = ?, currency = ?, category = ?, raw_input = ?, created_at_epoch_ms = ?
+WHERE id = ?;
+
+deleteExpenseById:
+DELETE FROM ExpenseEntity
+WHERE id = ?;
+
+deleteAllExpenses:
+DELETE FROM ExpenseEntity;
+
+selectAllSettings:
+SELECT * FROM AppSettingEntity;
+
+upsertSetting:
+INSERT OR REPLACE INTO AppSettingEntity(setting_key, setting_value)
+VALUES (?, ?);
