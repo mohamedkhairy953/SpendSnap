@@ -1,7 +1,11 @@
 package com.spendsnap.app.domain.analytics
 
+import com.spendsnap.app.domain.model.DateRangeFilter
+import com.spendsnap.app.domain.model.DefaultCategories
 import com.spendsnap.app.domain.model.Expense
 import com.spendsnap.app.domain.model.ExpenseCategory
+import com.spendsnap.app.domain.model.ExpenseGroupOption
+import com.spendsnap.app.domain.model.ExpenseSortOption
 import com.spendsnap.app.domain.model.InputSource
 import kotlinx.datetime.Clock
 import kotlinx.datetime.DatePeriod
@@ -9,6 +13,7 @@ import kotlinx.datetime.Instant
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.atStartOfDayIn
+import kotlinx.datetime.daysUntil
 import kotlinx.datetime.minus
 import kotlinx.datetime.plus
 import kotlinx.datetime.toLocalDateTime
@@ -18,7 +23,8 @@ enum class ReportPeriod(val label: String) {
     TODAY("Today"),
     WEEK("7 Days"),
     MONTH("Month"),
-    ALL_TIME("All Time")
+    ALL_TIME("All"),
+    CUSTOM("Range")
 }
 
 data class CategoryBreakdown(
@@ -35,8 +41,18 @@ data class TrendPoint(
     val count: Int
 )
 
+data class ExpenseGroup(
+    val key: String,
+    val title: String,
+    val subtitle: String? = null,
+    val accentColorHex: Long? = null,
+    val totalAmount: Double,
+    val expenses: List<Expense>
+)
+
 data class SpendingReport(
     val period: ReportPeriod,
+    val customDateRange: DateRangeFilter? = null,
     val totalSpent: Double,
     val previousPeriodTotal: Double?,
     val deltaPercent: Double?,
@@ -64,13 +80,17 @@ object SpendingAnalytics {
         allExpenses: List<Expense>,
         period: ReportPeriod,
         monthlyBudget: Double,
+        customDateRange: DateRangeFilter? = null,
         nowEpochMs: Long = Clock.System.now().toEpochMilliseconds(),
         timeZone: TimeZone = TimeZone.currentSystemDefault()
     ): SpendingReport {
         val nowDate = Instant.fromEpochMilliseconds(nowEpochMs).toLocalDateTime(timeZone).date
+        val normalizedRange = customDateRange?.let { range ->
+            if (range.startDate <= range.endDate) range else DateRangeFilter(range.endDate, range.startDate)
+        }
 
-        val currentRange = periodRange(period, nowDate, timeZone)
-        val previousRange = previousPeriodRange(period, nowDate, timeZone)
+        val currentRange = periodRange(period, nowDate, normalizedRange, timeZone)
+        val previousRange = previousPeriodRange(period, nowDate, normalizedRange, timeZone)
 
         val currentExpenses = if (currentRange == null) {
             allExpenses
@@ -98,6 +118,13 @@ object SpendingAnalytics {
             ReportPeriod.TODAY -> 1
             ReportPeriod.WEEK -> 7
             ReportPeriod.MONTH -> max(1, nowDate.dayOfMonth)
+            ReportPeriod.CUSTOM -> {
+                if (normalizedRange != null) {
+                    max(1, normalizedRange.startDate.daysUntil(normalizedRange.endDate) + 1)
+                } else {
+                    1
+                }
+            }
             ReportPeriod.ALL_TIME -> {
                 val uniqueDays = currentExpenses.map { FormatUtils.toLocalDate(it.createdAtEpochMs, timeZone) }.distinct().size
                 max(1, uniqueDays)
@@ -105,7 +132,6 @@ object SpendingAnalytics {
         }
         val dailyAverage = totalSpent / daysSpan
 
-        // Always compute current calendar month total for budget progress
         val monthStart = LocalDate(nowDate.year, nowDate.month, 1).atStartOfDayIn(timeZone).toEpochMilliseconds()
         val nextMonthStart = LocalDate(nowDate.year, nowDate.month, 1)
             .plus(DatePeriod(months = 1))
@@ -121,11 +147,12 @@ object SpendingAnalytics {
         }
 
         val breakdowns = currentExpenses
-            .groupBy { it.category }
-            .map { (cat, list) ->
+            .groupBy { it.category.id }
+            .map { (_, list) ->
+                val category = list.first().category
                 val catTotal = list.sumOf { it.amount }
                 CategoryBreakdown(
-                    category = cat,
+                    category = category,
                     total = catTotal,
                     percentage = if (totalSpent > 0.0) (catTotal / totalSpent).toFloat() else 0f,
                     count = list.size
@@ -133,7 +160,7 @@ object SpendingAnalytics {
             }
             .sortedByDescending { it.total }
 
-        val trendPoints = buildTrendPoints(currentExpenses, period, nowDate, timeZone)
+        val trendPoints = buildTrendPoints(currentExpenses, period, nowDate, normalizedRange, timeZone)
 
         val byDay = currentExpenses.groupBy { FormatUtils.toLocalDate(it.createdAtEpochMs, timeZone) }
         val highestDayEntry = byDay.maxByOrNull { (_, list) -> list.sumOf { it.amount } }
@@ -142,6 +169,7 @@ object SpendingAnalytics {
 
         return SpendingReport(
             period = period,
+            customDateRange = if (period == ReportPeriod.CUSTOM) normalizedRange else null,
             totalSpent = totalSpent,
             previousPeriodTotal = previousTotal,
             deltaPercent = deltaPercent,
@@ -164,14 +192,119 @@ object SpendingAnalytics {
         )
     }
 
+    fun sortExpenses(
+        expenses: List<Expense>,
+        sortOption: ExpenseSortOption
+    ): List<Expense> = when (sortOption) {
+        ExpenseSortOption.NEWEST -> expenses.sortedWith(
+            compareByDescending<Expense> { it.createdAtEpochMs }.thenByDescending { it.id }
+        )
+        ExpenseSortOption.OLDEST -> expenses.sortedWith(
+            compareBy<Expense> { it.createdAtEpochMs }.thenBy { it.id }
+        )
+        ExpenseSortOption.HIGHEST_AMOUNT -> expenses.sortedWith(
+            compareByDescending<Expense> { it.amount }.thenByDescending { it.createdAtEpochMs }
+        )
+        ExpenseSortOption.LOWEST_AMOUNT -> expenses.sortedWith(
+            compareBy<Expense> { it.amount }.thenByDescending { it.createdAtEpochMs }
+        )
+        ExpenseSortOption.NAME_AZ -> expenses.sortedWith(
+            compareBy<Expense> { it.title.lowercase() }.thenByDescending { it.createdAtEpochMs }
+        )
+    }
+
+    fun groupExpenses(
+        expenses: List<Expense>,
+        groupOption: ExpenseGroupOption,
+        sortOption: ExpenseSortOption,
+        today: LocalDate = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date,
+        timeZone: TimeZone = TimeZone.currentSystemDefault()
+    ): List<ExpenseGroup> {
+        if (expenses.isEmpty()) return emptyList()
+
+        return when (groupOption) {
+            ExpenseGroupOption.NONE -> {
+                val sorted = sortExpenses(expenses, sortOption)
+                listOf(
+                    ExpenseGroup(
+                        key = "all",
+                        title = "All Entries",
+                        subtitle = "${sorted.size} ${if (sorted.size == 1) "item" else "items"}",
+                        totalAmount = sorted.sumOf { it.amount },
+                        expenses = sorted
+                    )
+                )
+            }
+            ExpenseGroupOption.DATE -> {
+                val grouped = expenses.groupBy { FormatUtils.toLocalDate(it.createdAtEpochMs, timeZone) }
+                val orderedDates = if (sortOption == ExpenseSortOption.OLDEST) {
+                    grouped.keys.sorted()
+                } else {
+                    grouped.keys.sortedDescending()
+                }
+                orderedDates.map { date ->
+                    val items = sortExpenses(grouped[date].orEmpty(), sortOption)
+                    ExpenseGroup(
+                        key = "date_$date",
+                        title = FormatUtils.formatDayHeader(date, today),
+                        subtitle = "${items.size} ${if (items.size == 1) "entry" else "entries"}",
+                        totalAmount = items.sumOf { it.amount },
+                        expenses = items
+                    )
+                }
+            }
+            ExpenseGroupOption.CATEGORY -> {
+                val grouped = expenses.groupBy { it.category.id }
+                val groups = grouped.map { (catId, list) ->
+                    val cat = list.first().category
+                    val sorted = sortExpenses(list, sortOption)
+                    ExpenseGroup(
+                        key = "cat_$catId",
+                        title = cat.displayName,
+                        subtitle = "${sorted.size} ${if (sorted.size == 1) "entry" else "entries"}",
+                        accentColorHex = cat.colorHex,
+                        totalAmount = sorted.sumOf { it.amount },
+                        expenses = sorted
+                    )
+                }
+                when (sortOption) {
+                    ExpenseSortOption.LOWEST_AMOUNT -> groups.sortedBy { it.totalAmount }
+                    ExpenseSortOption.NAME_AZ -> groups.sortedBy { it.title.lowercase() }
+                    else -> groups.sortedByDescending { it.totalAmount }
+                }
+            }
+            ExpenseGroupOption.ITEM -> {
+                val grouped = expenses.groupBy { DefaultCategories.normalizeKey(it.title) }
+                val groups = grouped.map { (normTitle, list) ->
+                    val sorted = sortExpenses(list, sortOption)
+                    val displayTitle = DefaultCategories.formatDisplayName(list.first().title)
+                    ExpenseGroup(
+                        key = "item_$normTitle",
+                        title = displayTitle,
+                        subtitle = "${sorted.size}× • avg ${FormatUtils.formatAmount(sorted.sumOf { it.amount } / sorted.size)}",
+                        accentColorHex = list.first().category.colorHex,
+                        totalAmount = sorted.sumOf { it.amount },
+                        expenses = sorted
+                    )
+                }
+                when (sortOption) {
+                    ExpenseSortOption.LOWEST_AMOUNT -> groups.sortedBy { it.totalAmount }
+                    ExpenseSortOption.NAME_AZ -> groups.sortedBy { it.title.lowercase() }
+                    else -> groups.sortedByDescending { it.totalAmount }
+                }
+            }
+        }
+    }
+
     fun exportCsv(expenses: List<Expense>, timeZone: TimeZone = TimeZone.currentSystemDefault()): String {
         val sb = StringBuilder()
-        sb.appendLine("id,date_time,title,amount,currency,category,source,raw_input")
+        sb.appendLine("id,date_time,title,amount,category,source,raw_input")
         for (e in expenses) {
             val dt = FormatUtils.toLocalDateTime(e.createdAtEpochMs, timeZone).toString()
             val safeTitle = escapeCsv(e.title)
+            val safeCategory = escapeCsv(e.category.displayName)
             val safeRaw = escapeCsv(e.rawInput)
-            sb.appendLine("${e.id},$dt,$safeTitle,${e.amount},${e.currency},${e.category.displayName},${e.inputSource.id},$safeRaw")
+            sb.appendLine("${e.id},$dt,$safeTitle,${e.amount},$safeCategory,${e.inputSource.id},$safeRaw")
         }
         return sb.toString()
     }
@@ -187,6 +320,7 @@ object SpendingAnalytics {
     private fun periodRange(
         period: ReportPeriod,
         today: LocalDate,
+        customDateRange: DateRangeFilter?,
         timeZone: TimeZone
     ): Pair<Long, Long>? {
         val tomorrowStart = today.plus(DatePeriod(days = 1)).atStartOfDayIn(timeZone).toEpochMilliseconds()
@@ -207,6 +341,12 @@ object SpendingAnalytics {
                     .toEpochMilliseconds()
                 start to nextMonth
             }
+            ReportPeriod.CUSTOM -> {
+                val range = customDateRange ?: DateRangeFilter(today.minus(DatePeriod(days = 6)), today)
+                val start = range.startDate.atStartOfDayIn(timeZone).toEpochMilliseconds()
+                val endExclusive = range.endDate.plus(DatePeriod(days = 1)).atStartOfDayIn(timeZone).toEpochMilliseconds()
+                start to endExclusive
+            }
             ReportPeriod.ALL_TIME -> null
         }
     }
@@ -214,6 +354,7 @@ object SpendingAnalytics {
     private fun previousPeriodRange(
         period: ReportPeriod,
         today: LocalDate,
+        customDateRange: DateRangeFilter?,
         timeZone: TimeZone
     ): Pair<Long, Long>? {
         return when (period) {
@@ -233,6 +374,13 @@ object SpendingAnalytics {
                 prevMonthStart.atStartOfDayIn(timeZone).toEpochMilliseconds() to
                     thisMonthStart.atStartOfDayIn(timeZone).toEpochMilliseconds()
             }
+            ReportPeriod.CUSTOM -> {
+                val range = customDateRange ?: return null
+                val spanDays = max(1, range.startDate.daysUntil(range.endDate) + 1)
+                val prevStart = range.startDate.minus(DatePeriod(days = spanDays))
+                prevStart.atStartOfDayIn(timeZone).toEpochMilliseconds() to
+                    range.startDate.atStartOfDayIn(timeZone).toEpochMilliseconds()
+            }
             ReportPeriod.ALL_TIME -> null
         }
     }
@@ -241,11 +389,11 @@ object SpendingAnalytics {
         expenses: List<Expense>,
         period: ReportPeriod,
         today: LocalDate,
+        customDateRange: DateRangeFilter?,
         timeZone: TimeZone
     ): List<TrendPoint> {
         return when (period) {
             ReportPeriod.TODAY -> {
-                // 4 time-of-day blocks: Morning, Midday, Evening, Night
                 val blocks = listOf(
                     Triple("00-06", "Late Night (12am-6am)", 0..5),
                     Triple("06-12", "Morning (6am-12pm)", 6..11),
@@ -287,23 +435,70 @@ object SpendingAnalytics {
                     TrendPoint(short, full, matching.sumOf { it.amount }, matching.size)
                 }
             }
-            ReportPeriod.ALL_TIME -> {
-                val grouped = expenses.groupBy {
-                    val d = FormatUtils.toLocalDate(it.createdAtEpochMs, timeZone)
-                    d.year to d.month
-                }.entries.sortedWith(compareBy({ it.key.first }, { it.key.second.ordinal }))
-                    .takeLast(6)
-
-                grouped.map { (ym, list) ->
-                    val monthStr = FormatUtils.monthShortName(ym.second)
-                    TrendPoint(
-                        label = monthStr,
-                        fullLabel = "$monthStr ${ym.first}",
-                        total = list.sumOf { it.amount },
-                        count = list.size
-                    )
+            ReportPeriod.CUSTOM -> {
+                val range = customDateRange ?: DateRangeFilter(today.minus(DatePeriod(days = 6)), today)
+                val totalDays = max(1, range.startDate.daysUntil(range.endDate) + 1)
+                when {
+                    totalDays <= 10 -> {
+                        (0 until totalDays).map { offset ->
+                            val date = range.startDate.plus(DatePeriod(days = offset))
+                            val matching = expenses.filter {
+                                FormatUtils.toLocalDate(it.createdAtEpochMs, timeZone) == date
+                            }
+                            TrendPoint(
+                                label = "${date.dayOfMonth}",
+                                fullLabel = FormatUtils.formatDateShort(date),
+                                total = matching.sumOf { it.amount },
+                                count = matching.size
+                            )
+                        }
+                    }
+                    totalDays <= 62 -> {
+                        val bucketCount = minOf(6, max(2, (totalDays + 6) / 7))
+                        val bucketSize = (totalDays + bucketCount - 1) / bucketCount
+                        (0 until bucketCount).mapNotNull { i ->
+                            val startOffset = i * bucketSize
+                            if (startOffset >= totalDays) return@mapNotNull null
+                            val endOffset = minOf(totalDays - 1, startOffset + bucketSize - 1)
+                            val bStart = range.startDate.plus(DatePeriod(days = startOffset))
+                            val bEnd = range.startDate.plus(DatePeriod(days = endOffset))
+                            val matching = expenses.filter {
+                                val d = FormatUtils.toLocalDate(it.createdAtEpochMs, timeZone)
+                                d in bStart..bEnd
+                            }
+                            TrendPoint(
+                                label = "${bStart.dayOfMonth}/${bStart.monthNumber}",
+                                fullLabel = FormatUtils.formatDateRange(bStart, bEnd),
+                                total = matching.sumOf { it.amount },
+                                count = matching.size
+                            )
+                        }
+                    }
+                    else -> buildMonthlyBuckets(expenses, timeZone)
                 }
             }
+            ReportPeriod.ALL_TIME -> buildMonthlyBuckets(expenses, timeZone)
+        }
+    }
+
+    private fun buildMonthlyBuckets(
+        expenses: List<Expense>,
+        timeZone: TimeZone
+    ): List<TrendPoint> {
+        val grouped = expenses.groupBy {
+            val d = FormatUtils.toLocalDate(it.createdAtEpochMs, timeZone)
+            d.year to d.month
+        }.entries.sortedWith(compareBy({ it.key.first }, { it.key.second.ordinal }))
+            .takeLast(6)
+
+        return grouped.map { (ym, list) ->
+            val monthStr = FormatUtils.monthShortName(ym.second)
+            TrendPoint(
+                label = monthStr,
+                fullLabel = "$monthStr ${ym.first}",
+                total = list.sumOf { it.amount },
+                count = list.size
+            )
         }
     }
 }

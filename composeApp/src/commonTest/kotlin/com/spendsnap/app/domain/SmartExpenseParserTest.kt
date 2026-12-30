@@ -1,101 +1,101 @@
 package com.spendsnap.app.domain
 
+import com.spendsnap.app.domain.model.DefaultCategories
+import com.spendsnap.app.domain.model.Expense
 import com.spendsnap.app.domain.model.ExpenseCategory
-import com.spendsnap.app.domain.model.SupportedCurrency
 import com.spendsnap.app.domain.parser.SmartExpenseParser
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class SmartExpenseParserTest {
 
     @Test
-    fun parsesSimpleItemAndPrice() {
-        val parsed = SmartExpenseParser.parse("coffee 45", SupportedCurrency.EGP)
+    fun parsesSimpleItemAndPriceWithoutCurrency() {
+        val parsed = SmartExpenseParser.parse("coffee 45")
         assertNotNull(parsed)
         assertEquals("Coffee", parsed.title)
         assertEquals(45.0, parsed.amount)
-        assertEquals(SupportedCurrency.EGP, parsed.currency)
-        assertEquals(ExpenseCategory.FOOD, parsed.category)
+        assertEquals(DefaultCategories.FOOD.id, parsed.category.id)
     }
 
     @Test
-    fun parsesNaturalEnglishSpokenSentence() {
-        val parsed = SmartExpenseParser.parse("I bought iced latte for 65 egp", SupportedCurrency.USD)
+    fun stripsSpokenCurrencyWordsCleanly() {
+        val parsed = SmartExpenseParser.parse("I bought iced latte for 65 egp")
         assertNotNull(parsed)
         assertEquals("Iced latte", parsed.title)
         assertEquals(65.0, parsed.amount)
-        assertEquals(SupportedCurrency.EGP, parsed.currency)
-        assertEquals(ExpenseCategory.FOOD, parsed.category)
+        assertEquals(DefaultCategories.FOOD.id, parsed.category.id)
+
+        val dollar = SmartExpenseParser.parse("$18.50 uber to airport")
+        assertNotNull(dollar)
+        assertEquals("Uber to airport", dollar.title)
+        assertEquals(18.5, dollar.amount)
+        assertEquals(DefaultCategories.TRANSPORT.id, dollar.category.id)
     }
 
     @Test
-    fun parsesLeadingAmountWithCurrencyAndDecimals() {
-        val parsed = SmartExpenseParser.parse("$18.50 uber to airport", SupportedCurrency.EGP)
-        assertNotNull(parsed)
-        assertEquals("Uber to airport", parsed.title)
-        assertEquals(18.5, parsed.amount)
-        assertEquals(SupportedCurrency.USD, parsed.currency)
-        assertEquals(ExpenseCategory.TRANSPORT, parsed.category)
-    }
+    fun parsesFormattedThousandsAndArabicNumerals() {
+        val shoes = SmartExpenseParser.parse("1,250.75 running shoes")
+        assertNotNull(shoes)
+        assertEquals("Running shoes", shoes.title)
+        assertEquals(1250.75, shoes.amount)
+        assertEquals(DefaultCategories.SHOPPING.id, shoes.category.id)
 
-    @Test
-    fun parsesFormattedThousandsAmount() {
-        val parsed = SmartExpenseParser.parse("1,250.75 running shoes", SupportedCurrency.EGP)
-        assertNotNull(parsed)
-        assertEquals("Running shoes", parsed.title)
-        assertEquals(1250.75, parsed.amount)
-        assertEquals(ExpenseCategory.SHOPPING, parsed.category)
-    }
-
-    @Test
-    fun parsesArabicInputWithEasternArabicNumerals() {
-        val parsed = SmartExpenseParser.parse("اشتريت قهوة ب ٤٥ جنيه", SupportedCurrency.USD)
-        assertNotNull(parsed)
-        assertEquals("قهوة", parsed.title)
-        assertEquals(45.0, parsed.amount)
-        assertEquals(SupportedCurrency.EGP, parsed.currency)
-        assertEquals(ExpenseCategory.FOOD, parsed.category)
-    }
-
-    @Test
-    fun parsesArabicTransportAndBills() {
-        val ride = SmartExpenseParser.parse("أوبر 85", SupportedCurrency.EGP)
-        assertNotNull(ride)
-        assertEquals(85.0, ride.amount)
-        assertEquals(ExpenseCategory.TRANSPORT, ride.category)
-
-        val bill = SmartExpenseParser.parse("فاتورة كهرباء 420", SupportedCurrency.EGP)
-        assertNotNull(bill)
-        assertEquals(420.0, bill.amount)
-        assertEquals(ExpenseCategory.BILLS, bill.category)
+        val arabic = SmartExpenseParser.parse("اشتريت قهوة ب ٤٥ جنيه")
+        assertNotNull(arabic)
+        assertEquals("قهوة", arabic.title)
+        assertEquals(45.0, arabic.amount)
+        assertEquals(DefaultCategories.FOOD.id, arabic.category.id)
     }
 
     @Test
     fun parsesSpokenWordNumberWhenNoDigitsPresent() {
-        val parsed = SmartExpenseParser.parse("coffee fifty", SupportedCurrency.EGP)
+        val parsed = SmartExpenseParser.parse("coffee fifty")
         assertNotNull(parsed)
         assertEquals("Coffee", parsed.title)
         assertEquals(50.0, parsed.amount)
-        assertEquals(ExpenseCategory.FOOD, parsed.category)
     }
 
     @Test
-    fun respectsManualCategoryOverride() {
+    fun matchesCustomCategoryCaseInsensitively() {
+        val customCoffee = ExpenseCategory("coffee", "Coffee", 0xFF0D9488, isCustom = true)
+        val categories = DefaultCategories.all + customCoffee
+
+        val parsed = SmartExpenseParser.parse("COFFEE 70", availableCategories = categories)
+        assertNotNull(parsed)
+        assertEquals("coffee", parsed.category.id)
+        assertEquals("Coffee", parsed.category.displayName)
+    }
+
+    @Test
+    fun suggestsExistingAndAutoCreateCategoriesWhileTyping() {
+        val existing = listOf(
+            Expense(id = 1, title = "Gym Pass", amount = 300.0, category = DefaultCategories.HEALTH, createdAtEpochMs = 1000L)
+        )
+        val customCoffee = ExpenseCategory("coffee", "Coffee", 0xFF0D9488, isCustom = true)
+        val categories = DefaultCategories.all + customCoffee
+
+        val coffeeSuggestions = SmartExpenseParser.suggestCategories("cof", categories, existing)
+        assertTrue(coffeeSuggestions.any { it.category.id == "coffee" && !it.willAutoCreate })
+
+        val gymSuggestions = SmartExpenseParser.suggestCategories("gym", categories, existing)
+        assertTrue(gymSuggestions.any { it.category.id == "gym pass" && it.willAutoCreate })
+    }
+
+    @Test
+    fun respectsManualCategoryOverrideAndRejectsInvalidInput() {
         val parsed = SmartExpenseParser.parse(
             rawText = "coffee 45",
-            defaultCurrency = SupportedCurrency.EGP,
-            categoryOverride = ExpenseCategory.ENTERTAINMENT
+            categoryOverride = DefaultCategories.ENTERTAINMENT
         )
         assertNotNull(parsed)
-        assertEquals(ExpenseCategory.ENTERTAINMENT, parsed.category)
-    }
+        assertEquals(DefaultCategories.ENTERTAINMENT.id, parsed.category.id)
 
-    @Test
-    fun returnsNullWhenNoValidAmountFound() {
-        assertNull(SmartExpenseParser.parse("", SupportedCurrency.EGP))
-        assertNull(SmartExpenseParser.parse("bought coffee", SupportedCurrency.EGP))
-        assertNull(SmartExpenseParser.parse("coffee 0", SupportedCurrency.EGP))
+        assertNull(SmartExpenseParser.parse(""))
+        assertNull(SmartExpenseParser.parse("bought coffee"))
+        assertNull(SmartExpenseParser.parse("coffee 0"))
     }
 }

@@ -1,0 +1,51 @@
+-- Safe non-destructive migration from v1 (with currency column) to v2 (no currency, normalized_title + CategoryEntity).
+-- Preserves 100% of existing user spending rows without clearing any data.
+
+CREATE TABLE ExpenseEntity_v2 (
+    id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    normalized_title TEXT NOT NULL DEFAULT '',
+    amount REAL NOT NULL,
+    category TEXT NOT NULL,
+    raw_input TEXT NOT NULL DEFAULT '',
+    input_source TEXT NOT NULL DEFAULT 'TEXT',
+    created_at_epoch_ms INTEGER NOT NULL
+);
+
+INSERT INTO ExpenseEntity_v2(id, title, normalized_title, amount, category, raw_input, input_source, created_at_epoch_ms)
+SELECT
+    id,
+    title,
+    LOWER(TRIM(title)),
+    amount,
+    CASE UPPER(category)
+        WHEN 'FOOD' THEN 'food & drink'
+        WHEN 'GROCERIES' THEN 'groceries'
+        WHEN 'TRANSPORT' THEN 'transport'
+        WHEN 'SHOPPING' THEN 'shopping'
+        WHEN 'BILLS' THEN 'bills & utilities'
+        WHEN 'HEALTH' THEN 'health'
+        WHEN 'ENTERTAINMENT' THEN 'entertainment'
+        WHEN 'OTHER' THEN 'other'
+        ELSE LOWER(TRIM(category))
+    END,
+    raw_input,
+    input_source,
+    created_at_epoch_ms
+FROM ExpenseEntity;
+
+DROP TABLE ExpenseEntity;
+ALTER TABLE ExpenseEntity_v2 RENAME TO ExpenseEntity;
+
+CREATE INDEX IF NOT EXISTS expense_created_at_idx ON ExpenseEntity(created_at_epoch_ms DESC);
+CREATE INDEX IF NOT EXISTS expense_category_idx ON ExpenseEntity(category);
+CREATE INDEX IF NOT EXISTS expense_normalized_title_idx ON ExpenseEntity(normalized_title);
+
+CREATE TABLE IF NOT EXISTS CategoryEntity (
+    id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    normalized_name TEXT NOT NULL UNIQUE,
+    color_hex INTEGER NOT NULL,
+    is_custom INTEGER NOT NULL DEFAULT 1,
+    created_at_epoch_ms INTEGER NOT NULL
+);

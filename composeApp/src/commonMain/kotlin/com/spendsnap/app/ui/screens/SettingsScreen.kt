@@ -17,13 +17,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.DeleteForever
-import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Science
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -45,18 +45,18 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import com.spendsnap.app.domain.model.SupportedCurrency
+import com.spendsnap.app.backup.BackupState
 import com.spendsnap.app.presentation.SpendSnapUiState
 
 @Composable
 fun SettingsScreen(
     state: SpendSnapUiState,
-    onCurrencySelected: (SupportedCurrency) -> Unit,
     onBudgetSaved: (Double) -> Unit,
     onAutoSaveVoiceChanged: (Boolean) -> Unit,
     onVoiceLocaleChanged: (String) -> Unit,
+    onBackupToDrive: () -> Unit,
+    onRestoreFromDrive: () -> Unit,
     onLoadSampleData: () -> Unit,
-    onClearAllExpenses: () -> Unit,
     onBuildCsvExport: () -> String,
     modifier: Modifier = Modifier
 ) {
@@ -70,9 +70,9 @@ fun SettingsScreen(
             }
         )
     }
-    var showClearConfirm by remember { mutableStateOf(false) }
     var csvExportText by remember { mutableStateOf<String?>(null) }
     val clipboard = LocalClipboardManager.current
+    val isBackupBusy = state.backupState is BackupState.InProgress
 
     val voiceLocales = listOf(
         "en-US" to "English",
@@ -93,7 +93,7 @@ fun SettingsScreen(
             )
         }
 
-        item(key = "privacy_badge") {
+        item(key = "data_safety_badge") {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(18.dp),
@@ -107,19 +107,19 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Lock,
+                        imageVector = Icons.Rounded.VerifiedUser,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(26.dp)
+                        modifier = Modifier.size(28.dp)
                     )
                     Column {
                         Text(
-                            text = "100% Local SQLite Database",
+                            text = "Protected Local SQLite Database",
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Your spending stays exclusively on your device. No accounts, no cloud sync, works offline.",
+                            text = "Your data is never cleared automatically or during app updates. Back up anytime to your Drive and restore with safe non-destructive merge.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -128,7 +128,7 @@ fun SettingsScreen(
             }
         }
 
-        item(key = "currency_card") {
+        item(key = "drive_backup_card") {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(18.dp),
@@ -138,20 +138,35 @@ fun SettingsScreen(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("Default Currency", style = MaterialTheme.typography.titleMedium)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    Text("Drive Backup & Restore", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = state.driveBackupHint.ifBlank {
+                            "Save a portable JSON backup of all expenses, categories, and settings to your Google Drive or iCloud Drive."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Button(
+                        onClick = onBackupToDrive,
+                        enabled = !isBackupBusy,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp)
                     ) {
-                        SupportedCurrency.entries.forEach { currency ->
-                            FilterChip(
-                                selected = prefs.currency == currency,
-                                onClick = { onCurrencySelected(currency) },
-                                label = { Text(currency.code) }
-                            )
-                        }
+                        Icon(Icons.Rounded.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Backup to Drive (${state.allExpenses.size} entries)")
+                    }
+
+                    OutlinedButton(
+                        onClick = onRestoreFromDrive,
+                        enabled = !isBackupBusy,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Restore from Drive (Safe Merge)")
                     }
                 }
             }
@@ -178,7 +193,7 @@ fun SettingsScreen(
                             onValueChange = { budgetText = it },
                             modifier = Modifier.weight(1f),
                             singleLine = true,
-                            label = { Text("Budget (${prefs.currency.code})") },
+                            label = { Text("Monthly limit") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             shape = RoundedCornerShape(14.dp)
                         )
@@ -251,7 +266,7 @@ fun SettingsScreen(
             }
         }
 
-        item(key = "data_tools") {
+        item(key = "export_tools") {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(18.dp),
@@ -261,7 +276,7 @@ fun SettingsScreen(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("Local Data Tools", style = MaterialTheme.typography.titleMedium)
+                    Text("Export & Helpers", style = MaterialTheme.typography.titleMedium)
 
                     OutlinedButton(
                         onClick = { csvExportText = onBuildCsvExport() },
@@ -282,19 +297,6 @@ fun SettingsScreen(
                         Spacer(Modifier.width(8.dp))
                         Text("Add Sample Expenses")
                     }
-
-                    OutlinedButton(
-                        onClick = { showClearConfirm = true },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            contentColor = MaterialTheme.colorScheme.error
-                        )
-                    ) {
-                        Icon(Icons.Rounded.DeleteForever, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Clear All Local Expenses")
-                    }
                 }
             }
         }
@@ -302,30 +304,6 @@ fun SettingsScreen(
         item(key = "settings_bottom_spacer") {
             Spacer(Modifier.height(16.dp))
         }
-    }
-
-    if (showClearConfirm) {
-        AlertDialog(
-            onDismissRequest = { showClearConfirm = false },
-            title = { Text("Clear all expenses?") },
-            text = { Text("This permanently removes all ${state.allExpenses.size} saved expenses from your local database.") },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showClearConfirm = false
-                        onClearAllExpenses()
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                ) {
-                    Text("Clear All")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showClearConfirm = false }) {
-                    Text("Cancel")
-                }
-            }
-        )
     }
 
     csvExportText?.let { csv ->

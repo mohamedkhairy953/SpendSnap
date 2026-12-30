@@ -2,6 +2,7 @@ package com.spendsnap.app.ui.theme
 
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Label
 import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.DirectionsCar
@@ -20,6 +21,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import com.spendsnap.app.domain.model.DefaultCategories
 import com.spendsnap.app.domain.model.ExpenseCategory
 
 object SpendSnapColors {
@@ -112,13 +114,14 @@ fun SpendSnapTheme(
 
 fun ExpenseCategory.color(): Color = Color(colorHex)
 
-fun ExpenseCategory.icon(): ImageVector = when (this) {
-    ExpenseCategory.FOOD -> Icons.Rounded.Restaurant
-    ExpenseCategory.GROCERIES -> Icons.Rounded.ShoppingCart
-    ExpenseCategory.TRANSPORT -> Icons.Rounded.DirectionsCar
-    ExpenseCategory.SHOPPING -> Icons.Rounded.ShoppingBag
-    ExpenseCategory.BILLS -> Icons.AutoMirrored.Rounded.ReceiptLong
-    ExpenseCategory.HEALTH -> Icons.Rounded.Medication
-    ExpenseCategory.ENTERTAINMENT -> Icons.Rounded.Movie
-    ExpenseCategory.OTHER -> Icons.Rounded.Category
+fun ExpenseCategory.icon(): ImageVector = when (id) {
+    DefaultCategories.FOOD.id -> Icons.Rounded.Restaurant
+    DefaultCategories.GROCERIES.id -> Icons.Rounded.ShoppingCart
+    DefaultCategories.TRANSPORT.id -> Icons.Rounded.DirectionsCar
+    DefaultCategories.SHOPPING.id -> Icons.Rounded.ShoppingBag
+    DefaultCategories.BILLS.id -> Icons.AutoMirrored.Rounded.ReceiptLong
+    DefaultCategories.HEALTH.id -> Icons.Rounded.Medication
+    DefaultCategories.ENTERTAINMENT.id -> Icons.Rounded.Movie
+    DefaultCategories.OTHER.id -> Icons.Rounded.Category
+    else -> Icons.AutoMirrored.Rounded.Label
 }

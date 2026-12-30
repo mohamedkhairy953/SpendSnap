@@ -3,6 +3,7 @@ package com.spendsnap.app.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,11 +18,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.TrendingDown
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Mic
@@ -37,7 +40,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,16 +53,21 @@ import androidx.compose.ui.unit.dp
 import com.spendsnap.app.domain.analytics.CategoryBreakdown
 import com.spendsnap.app.domain.analytics.FormatUtils
 import com.spendsnap.app.domain.analytics.ReportPeriod
+import com.spendsnap.app.domain.analytics.SpendingAnalytics
 import com.spendsnap.app.domain.model.Expense
 import com.spendsnap.app.domain.model.ExpenseCategory
-import com.spendsnap.app.domain.model.SupportedCurrency
+import com.spendsnap.app.domain.model.ExpenseGroupOption
+import com.spendsnap.app.domain.model.ExpenseSortOption
 import com.spendsnap.app.presentation.SpendSnapUiState
 import com.spendsnap.app.ui.components.BudgetProgressCard
 import com.spendsnap.app.ui.components.CategoryDonutChart
+import com.spendsnap.app.ui.components.DateRangePickerModal
+import com.spendsnap.app.ui.components.SortGroupFilterBar
 import com.spendsnap.app.ui.components.SpendingBarChart
 import com.spendsnap.app.ui.theme.SpendSnapColors
 import com.spendsnap.app.ui.theme.color
 import com.spendsnap.app.ui.theme.icon
+import kotlinx.datetime.LocalDate
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -64,6 +75,9 @@ import kotlin.math.roundToInt
 fun ReportsScreen(
     state: SpendSnapUiState,
     onPeriodSelected: (ReportPeriod) -> Unit,
+    onCustomDateRangeSelected: (LocalDate, LocalDate) -> Unit,
+    onSortSelected: (ExpenseSortOption) -> Unit,
+    onGroupSelected: (ExpenseGroupOption) -> Unit,
     onCategoryFilterToggle: (ExpenseCategory) -> Unit,
     onSearchChanged: (String) -> Unit,
     onExpenseClick: (Expense) -> Unit,
@@ -71,11 +85,11 @@ fun ReportsScreen(
     modifier: Modifier = Modifier
 ) {
     val report = state.report
-    val currency = state.preferences.currency
+    var showDatePicker by remember { mutableStateOf(false) }
 
     val displayedExpenses = remember(report.expenses, state.selectedReportCategory, state.searchQuery) {
         report.expenses.filter { exp ->
-            val matchesCat = state.selectedReportCategory == null || exp.category == state.selectedReportCategory
+            val matchesCat = state.selectedReportCategory == null || exp.category.id == state.selectedReportCategory.id
             val q = state.searchQuery.trim()
             val matchesQuery = q.isEmpty() ||
                 exp.title.contains(q, ignoreCase = true) ||
@@ -83,6 +97,20 @@ fun ReportsScreen(
                 exp.rawInput.contains(q, ignoreCase = true)
             matchesCat && matchesQuery
         }
+    }
+
+    val groupedDisplayed = remember(displayedExpenses, state.reportGroupOption, state.reportSortOption) {
+        SpendingAnalytics.groupExpenses(
+            expenses = displayedExpenses,
+            groupOption = state.reportGroupOption,
+            sortOption = state.reportSortOption
+        )
+    }
+
+    val periodDisplayLabel = if (report.period == ReportPeriod.CUSTOM && report.customDateRange != null) {
+        FormatUtils.formatDateRange(report.customDateRange.startDate, report.customDateRange.endDate)
+    } else {
+        report.period.label
     }
 
     LazyColumn(
@@ -98,16 +126,73 @@ fun ReportsScreen(
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     ReportPeriod.entries.forEach { period ->
                         FilterChip(
                             selected = state.selectedPeriod == period,
-                            onClick = { onPeriodSelected(period) },
-                            label = { Text(period.label, maxLines = 1) },
-                            modifier = Modifier.weight(1f)
+                            onClick = {
+                                if (period == ReportPeriod.CUSTOM) {
+                                    showDatePicker = true
+                                } else {
+                                    onPeriodSelected(period)
+                                }
+                            },
+                            leadingIcon = if (period == ReportPeriod.CUSTOM) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CalendarMonth,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            } else null,
+                            label = { Text(period.label, maxLines = 1) }
                         )
+                    }
+                }
+
+                if (state.selectedPeriod == ReportPeriod.CUSTOM && state.customDateRange != null) {
+                    Surface(
+                        onClick = { showDatePicker = true },
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CalendarMonth,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = FormatUtils.formatDateRange(
+                                        state.customDateRange.startDate,
+                                        state.customDateRange.endDate
+                                    ),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            Text(
+                                text = "Change",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
                     }
                 }
             }
@@ -115,13 +200,12 @@ fun ReportsScreen(
 
         item(key = "hero_kpi") {
             ReportHeroCard(
-                periodLabel = report.period.label,
+                periodLabel = periodDisplayLabel,
                 totalSpent = report.totalSpent,
                 deltaPercent = report.deltaPercent,
                 dailyAverage = report.dailyAverage,
                 averagePerTransaction = report.averagePerTransaction,
-                transactionCount = report.transactionCount,
-                currency = currency
+                transactionCount = report.transactionCount
             )
         }
 
@@ -129,8 +213,7 @@ fun ReportsScreen(
             BudgetProgressCard(
                 monthlySpent = report.monthlyTotalForBudget,
                 budgetLimit = report.budgetLimit,
-                usedFraction = report.budgetUsedFraction,
-                currency = currency
+                usedFraction = report.budgetUsedFraction
             )
         }
 
@@ -150,10 +233,7 @@ fun ReportsScreen(
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    SpendingBarChart(
-                        points = report.trendPoints,
-                        currency = currency
-                    )
+                    SpendingBarChart(points = report.trendPoints)
                 }
             }
         }
@@ -198,7 +278,6 @@ fun ReportsScreen(
                         CategoryDonutChart(
                             breakdowns = report.categoryBreakdowns,
                             totalSpent = report.totalSpent,
-                            currency = currency,
                             transactionCount = report.transactionCount
                         )
                     }
@@ -214,8 +293,7 @@ fun ReportsScreen(
                             report.categoryBreakdowns.forEach { breakdown ->
                                 CategoryBreakdownRow(
                                     breakdown = breakdown,
-                                    currency = currency,
-                                    isSelected = state.selectedReportCategory == breakdown.category,
+                                    isSelected = state.selectedReportCategory?.id == breakdown.category.id,
                                     onClick = { onCategoryFilterToggle(breakdown.category) }
                                 )
                             }
@@ -235,13 +313,12 @@ fun ReportsScreen(
                     highestDayLabel = report.highestDayLabel ?: "-",
                     highestDayTotal = report.highestDayTotal,
                     voiceCount = report.voiceCount,
-                    textCount = report.textCount + report.quickCount,
-                    currency = currency
+                    textCount = report.textCount + report.quickCount
                 )
             }
         }
 
-        item(key = "history_search") {
+        item(key = "history_search_sort_group") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = buildString {
@@ -269,20 +346,51 @@ fun ReportsScreen(
                         }
                     }
                 )
+                SortGroupFilterBar(
+                    sortOption = state.reportSortOption,
+                    groupOption = state.reportGroupOption,
+                    onSortSelected = onSortSelected,
+                    onGroupSelected = onGroupSelected,
+                    showDateRangeButton = false
+                )
             }
         }
 
-        items(items = displayedExpenses, key = { "rep_${it.id}" }) { expense ->
-            ExpenseRowCard(
-                expense = expense,
-                onClick = { onExpenseClick(expense) },
-                onDelete = { onDeleteExpense(expense) }
-            )
+        groupedDisplayed.forEach { group ->
+            if (state.reportGroupOption != ExpenseGroupOption.NONE) {
+                item(key = "rep_grp_${group.key}") {
+                    ExpenseGroupHeaderRow(
+                        title = group.title,
+                        subtitle = group.subtitle,
+                        totalAmount = group.totalAmount,
+                        accentColorHex = group.accentColorHex
+                    )
+                }
+            }
+
+            items(items = group.expenses, key = { "rep_${group.key}_${it.id}" }) { expense ->
+                ExpenseRowCard(
+                    expense = expense,
+                    onClick = { onExpenseClick(expense) },
+                    onDelete = { onDeleteExpense(expense) }
+                )
+            }
         }
 
         item(key = "report_bottom_spacer") {
             Spacer(Modifier.height(16.dp))
         }
+    }
+
+    if (showDatePicker) {
+        DateRangePickerModal(
+            initialRange = state.customDateRange,
+            onDismiss = { showDatePicker = false },
+            onRangeSelected = { start, end ->
+                showDatePicker = false
+                onCustomDateRangeSelected(start, end)
+            }
+        )
     }
 }
 
@@ -293,8 +401,7 @@ private fun ReportHeroCard(
     deltaPercent: Double?,
     dailyAverage: Double,
     averagePerTransaction: Double,
-    transactionCount: Int,
-    currency: SupportedCurrency
+    transactionCount: Int
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -311,15 +418,17 @@ private fun ReportHeroCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Top
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Total ($periodLabel)",
                         style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = FormatUtils.formatMoney(totalSpent, currency),
+                        text = FormatUtils.formatAmount(totalSpent),
                         style = MaterialTheme.typography.headlineLarge,
                         color = MaterialTheme.colorScheme.onSurface
                     )
@@ -360,12 +469,12 @@ private fun ReportHeroCard(
             ) {
                 MiniStatTile(
                     label = "Daily Avg",
-                    value = FormatUtils.formatCompactMoney(dailyAverage, currency),
+                    value = FormatUtils.formatCompactAmount(dailyAverage),
                     modifier = Modifier.weight(1f)
                 )
                 MiniStatTile(
                     label = "Avg / Item",
-                    value = FormatUtils.formatCompactMoney(averagePerTransaction, currency),
+                    value = FormatUtils.formatCompactAmount(averagePerTransaction),
                     modifier = Modifier.weight(1f)
                 )
                 MiniStatTile(
@@ -411,7 +520,6 @@ private fun MiniStatTile(
 @Composable
 private fun CategoryBreakdownRow(
     breakdown: CategoryBreakdown,
-    currency: SupportedCurrency,
     isSelected: Boolean,
     onClick: () -> Unit
 ) {
@@ -467,7 +575,7 @@ private fun CategoryBreakdownRow(
                     }
                 }
                 Text(
-                    text = FormatUtils.formatMoney(breakdown.total, currency),
+                    text = FormatUtils.formatAmount(breakdown.total),
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
@@ -495,8 +603,7 @@ private fun InsightsGrid(
     highestDayLabel: String,
     highestDayTotal: Double,
     voiceCount: Int,
-    textCount: Int,
-    currency: SupportedCurrency
+    textCount: Int
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
@@ -511,13 +618,13 @@ private fun InsightsGrid(
             InsightCard(
                 label = "Top Category",
                 headline = topCategory,
-                subtext = FormatUtils.formatMoney(topCategoryAmount, currency),
+                subtext = FormatUtils.formatAmount(topCategoryAmount),
                 modifier = Modifier.weight(1f)
             )
             InsightCard(
                 label = "Biggest Purchase",
                 headline = largestExpenseTitle,
-                subtext = FormatUtils.formatMoney(largestExpenseAmount, currency),
+                subtext = FormatUtils.formatAmount(largestExpenseAmount),
                 modifier = Modifier.weight(1f)
             )
         }
@@ -528,7 +635,7 @@ private fun InsightsGrid(
             InsightCard(
                 label = "Peak Day",
                 headline = highestDayLabel,
-                subtext = FormatUtils.formatMoney(highestDayTotal, currency),
+                subtext = FormatUtils.formatAmount(highestDayTotal),
                 modifier = Modifier.weight(1f)
             )
             Card(

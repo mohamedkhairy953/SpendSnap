@@ -92,7 +92,13 @@ fun SpendSnapApp(
                     onSaveClick = { stateHolder.saveCurrentInput() },
                     onVoiceToggle = stateHolder::toggleVoiceInput,
                     onCategoryOverride = stateHolder::onCategoryOverrideSelected,
+                    onCategorySuggestionClick = stateHolder::onCategorySuggestionClicked,
+                    onCreateCategory = stateHolder::createAndSelectCategory,
                     onPresetClick = stateHolder::applyQuickPreset,
+                    onSortSelected = stateHolder::selectHomeSortOption,
+                    onGroupSelected = stateHolder::selectHomeGroupOption,
+                    onDateRangeSelected = stateHolder::setHomeDateRange,
+                    onClearDateRange = stateHolder::clearHomeDateRange,
                     onExpenseClick = stateHolder::startEditing,
                     onDeleteExpense = stateHolder::deleteExpense,
                     onOpenReports = { stateHolder.selectTab(AppTab.REPORTS) },
@@ -102,6 +108,9 @@ fun SpendSnapApp(
                 AppTab.REPORTS -> ReportsScreen(
                     state = state,
                     onPeriodSelected = stateHolder::selectReportPeriod,
+                    onCustomDateRangeSelected = stateHolder::setReportCustomDateRange,
+                    onSortSelected = stateHolder::selectReportSortOption,
+                    onGroupSelected = stateHolder::selectReportGroupOption,
                     onCategoryFilterToggle = stateHolder::toggleReportCategoryFilter,
                     onSearchChanged = stateHolder::onSearchQueryChanged,
                     onExpenseClick = stateHolder::startEditing,
@@ -110,12 +119,12 @@ fun SpendSnapApp(
                 )
                 AppTab.SETTINGS -> SettingsScreen(
                     state = state,
-                    onCurrencySelected = stateHolder::updateCurrency,
                     onBudgetSaved = stateHolder::updateMonthlyBudget,
                     onAutoSaveVoiceChanged = stateHolder::updateAutoSaveVoice,
                     onVoiceLocaleChanged = stateHolder::updateVoiceLocale,
+                    onBackupToDrive = stateHolder::backupToDrive,
+                    onRestoreFromDrive = stateHolder::restoreFromDrive,
                     onLoadSampleData = stateHolder::loadSampleData,
-                    onClearAllExpenses = stateHolder::clearAllExpenses,
                     onBuildCsvExport = stateHolder::buildCsvExport,
                     modifier = Modifier.padding(innerPadding)
                 )
@@ -125,6 +134,7 @@ fun SpendSnapApp(
         state.editingExpense?.let { expense ->
             EditExpenseDialog(
                 expense = expense,
+                availableCategories = state.categories,
                 onDismiss = stateHolder::dismissEditing,
                 onSave = stateHolder::saveEditedExpense,
                 onDelete = stateHolder::deleteExpense

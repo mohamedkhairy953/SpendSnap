@@ -38,7 +38,6 @@ import androidx.compose.ui.unit.dp
 import com.spendsnap.app.domain.analytics.CategoryBreakdown
 import com.spendsnap.app.domain.analytics.FormatUtils
 import com.spendsnap.app.domain.analytics.TrendPoint
-import com.spendsnap.app.domain.model.SupportedCurrency
 import com.spendsnap.app.ui.theme.SpendSnapColors
 import com.spendsnap.app.ui.theme.color
 import kotlin.math.max
@@ -48,7 +47,6 @@ import kotlin.math.roundToInt
 fun CategoryDonutChart(
     breakdowns: List<CategoryBreakdown>,
     totalSpent: Double,
-    currency: SupportedCurrency,
     transactionCount: Int,
     modifier: Modifier = Modifier
 ) {
@@ -96,7 +94,7 @@ fun CategoryDonutChart(
 
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
-                text = FormatUtils.formatCompactMoney(totalSpent, currency),
+                text = FormatUtils.formatCompactAmount(totalSpent),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface
@@ -113,7 +111,6 @@ fun CategoryDonutChart(
 @Composable
 fun SpendingBarChart(
     points: List<TrendPoint>,
-    currency: SupportedCurrency,
     modifier: Modifier = Modifier
 ) {
     if (points.isEmpty()) {
@@ -156,7 +153,7 @@ fun SpendingBarChart(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
-                    text = "${FormatUtils.formatMoney(activePoint.total, currency)} (${activePoint.count})",
+                    text = "${FormatUtils.formatAmount(activePoint.total)} (${activePoint.count})",
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -232,7 +229,6 @@ fun BudgetProgressCard(
     monthlySpent: Double,
     budgetLimit: Double,
     usedFraction: Float,
-    currency: SupportedCurrency,
     modifier: Modifier = Modifier
 ) {
     val pct = (usedFraction * 100f).roundToInt()
@@ -282,16 +278,16 @@ fun BudgetProgressCard(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "Spent: ${FormatUtils.formatMoney(monthlySpent, currency)}",
+                    text = "Spent: ${FormatUtils.formatAmount(monthlySpent)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
                     text = if (remaining >= 0) {
-                        "Left: ${FormatUtils.formatMoney(remaining, currency)}"
+                        "Left: ${FormatUtils.formatAmount(remaining)}"
                     } else {
-                        "Over by ${FormatUtils.formatMoney(-remaining, currency)}"
+                        "Over by ${FormatUtils.formatAmount(-remaining)}"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.SemiBold,

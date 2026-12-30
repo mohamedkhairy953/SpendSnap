@@ -1,11 +1,13 @@
 package com.spendsnap.app
 
 import android.Manifest
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import com.spendsnap.app.backup.AndroidDriveBackupController
 import com.spendsnap.app.data.DatabaseDriverFactory
 import com.spendsnap.app.data.SqlDelightExpenseRepository
 import com.spendsnap.app.presentation.SpendSnapStateHolder
@@ -18,12 +20,28 @@ import kotlinx.coroutines.cancel
 class MainActivity : ComponentActivity() {
 
     private var pendingPermissionCallback: ((Boolean) -> Unit)? = null
+    private var pendingCreateDocCallback: ((Uri?) -> Unit)? = null
+    private var pendingOpenDocCallback: ((Uri?) -> Unit)? = null
 
     private val audioPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         pendingPermissionCallback?.invoke(granted)
         pendingPermissionCallback = null
+    }
+
+    private val createBackupDocumentLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        pendingCreateDocCallback?.invoke(uri)
+        pendingCreateDocCallback = null
+    }
+
+    private val openBackupDocumentLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        pendingOpenDocCallback?.invoke(uri)
+        pendingOpenDocCallback = null
     }
 
     private lateinit var appScope: CoroutineScope
@@ -45,9 +63,21 @@ class MainActivity : ComponentActivity() {
                 audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
             }
         )
+        val driveBackupController = AndroidDriveBackupController(
+            context = applicationContext,
+            launchCreateDocument = { suggestedName, onUri ->
+                pendingCreateDocCallback = onUri
+                createBackupDocumentLauncher.launch(suggestedName)
+            },
+            launchOpenDocument = { onUri ->
+                pendingOpenDocCallback = onUri
+                openBackupDocumentLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+            }
+        )
         stateHolder = SpendSnapStateHolder(
             repository = repository,
             voiceController = voiceController,
+            driveBackupController = driveBackupController,
             scope = appScope
         )
 

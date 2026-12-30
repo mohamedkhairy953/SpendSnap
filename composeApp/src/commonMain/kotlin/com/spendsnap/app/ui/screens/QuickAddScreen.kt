@@ -55,6 +55,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -72,16 +73,23 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.spendsnap.app.domain.analytics.FormatUtils
+import com.spendsnap.app.domain.analytics.SpendingAnalytics
 import com.spendsnap.app.domain.model.DefaultQuickPresets
 import com.spendsnap.app.domain.model.Expense
 import com.spendsnap.app.domain.model.ExpenseCategory
+import com.spendsnap.app.domain.model.ExpenseGroupOption
+import com.spendsnap.app.domain.model.ExpenseSortOption
 import com.spendsnap.app.domain.model.InputSource
 import com.spendsnap.app.domain.model.QuickPreset
+import com.spendsnap.app.domain.parser.CategorySuggestion
 import com.spendsnap.app.presentation.SpendSnapUiState
+import com.spendsnap.app.ui.components.DateRangePickerModal
+import com.spendsnap.app.ui.components.SortGroupFilterBar
 import com.spendsnap.app.ui.theme.SpendSnapColors
 import com.spendsnap.app.ui.theme.color
 import com.spendsnap.app.ui.theme.icon
 import com.spendsnap.app.voice.VoiceState
+import kotlinx.datetime.LocalDate
 
 @Composable
 fun QuickAddScreen(
@@ -90,18 +98,39 @@ fun QuickAddScreen(
     onSaveClick: () -> Unit,
     onVoiceToggle: () -> Unit,
     onCategoryOverride: (ExpenseCategory?) -> Unit,
+    onCategorySuggestionClick: (CategorySuggestion) -> Unit,
+    onCreateCategory: (String) -> Unit,
     onPresetClick: (QuickPreset) -> Unit,
+    onSortSelected: (ExpenseSortOption) -> Unit,
+    onGroupSelected: (ExpenseGroupOption) -> Unit,
+    onDateRangeSelected: (LocalDate, LocalDate) -> Unit,
+    onClearDateRange: () -> Unit,
     onExpenseClick: (Expense) -> Unit,
     onDeleteExpense: (Expense) -> Unit,
     onOpenReports: () -> Unit,
     onLoadSampleData: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val groupedByDay = remember(state.allExpenses) {
-        state.allExpenses
-            .groupBy { FormatUtils.toLocalDate(it.createdAtEpochMs) }
-            .entries
-            .sortedByDescending { it.key }
+    var showDatePicker by remember { mutableStateOf(false) }
+
+    val filteredExpenses = remember(state.allExpenses, state.homeDateRange) {
+        val range = state.homeDateRange
+        if (range == null) {
+            state.allExpenses
+        } else {
+            state.allExpenses.filter { exp ->
+                val date = FormatUtils.toLocalDate(exp.createdAtEpochMs)
+                date in range.startDate..range.endDate
+            }
+        }
+    }
+
+    val groupedExpenses = remember(filteredExpenses, state.homeGroupOption, state.homeSortOption) {
+        SpendingAnalytics.groupExpenses(
+            expenses = filteredExpenses,
+            groupOption = state.homeGroupOption,
+            sortOption = state.homeSortOption
+        )
     }
 
     LazyColumn(
@@ -113,7 +142,6 @@ fun QuickAddScreen(
             TodaySummaryHeader(
                 todayTotal = state.todayTotal,
                 todayCount = state.todayCount,
-                currencyCode = state.preferences.currency.code,
                 onOpenReports = onOpenReports
             )
         }
@@ -124,7 +152,9 @@ fun QuickAddScreen(
                 onInputChanged = onInputChanged,
                 onSaveClick = onSaveClick,
                 onVoiceToggle = onVoiceToggle,
-                onCategoryOverride = onCategoryOverride
+                onCategoryOverride = onCategoryOverride,
+                onCategorySuggestionClick = onCategorySuggestionClick,
+                onCreateCategory = onCreateCategory
             )
         }
 
@@ -138,55 +168,81 @@ fun QuickAddScreen(
             }
         } else {
             item(key = "recent_header") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Recent Spending",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Text(
-                        text = "${state.allExpenses.size} saved locally",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            groupedByDay.forEach { (date, expensesForDay) ->
-                val dayTotal = expensesForDay.sumOf { it.amount }
-                item(key = "day_$date") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 4.dp, bottom = 2.dp),
+                            .padding(top = 4.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = FormatUtils.formatDayHeader(date),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = "Spending History",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onBackground
                         )
                         Text(
-                            text = FormatUtils.formatMoney(dayTotal, state.preferences.currency),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary
+                            text = "${filteredExpenses.size} of ${state.allExpenses.size} saved",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                }
 
-                items(items = expensesForDay, key = { it.id }) { expense ->
-                    ExpenseRowCard(
-                        expense = expense,
-                        onClick = { onExpenseClick(expense) },
-                        onDelete = { onDeleteExpense(expense) }
+                    SortGroupFilterBar(
+                        sortOption = state.homeSortOption,
+                        groupOption = state.homeGroupOption,
+                        onSortSelected = onSortSelected,
+                        onGroupSelected = onGroupSelected,
+                        dateRange = state.homeDateRange,
+                        showDateRangeButton = true,
+                        onOpenDateRangePicker = { showDatePicker = true },
+                        onClearDateRange = onClearDateRange
                     )
+                }
+            }
+
+            if (groupedExpenses.isEmpty()) {
+                item(key = "empty_filtered") {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "No entries in this date range",
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            OutlinedButton(onClick = onClearDateRange) {
+                                Text("Clear Date Filter")
+                            }
+                        }
+                    }
+                }
+            } else {
+                groupedExpenses.forEach { group ->
+                    item(key = "home_grp_${group.key}") {
+                        ExpenseGroupHeaderRow(
+                            title = group.title,
+                            subtitle = group.subtitle,
+                            totalAmount = group.totalAmount,
+                            accentColorHex = group.accentColorHex
+                        )
+                    }
+
+                    items(items = group.expenses, key = { "home_${group.key}_${it.id}" }) { expense ->
+                        ExpenseRowCard(
+                            expense = expense,
+                            onClick = { onExpenseClick(expense) },
+                            onDelete = { onDeleteExpense(expense) }
+                        )
+                    }
                 }
             }
         }
@@ -195,13 +251,74 @@ fun QuickAddScreen(
             Spacer(Modifier.height(16.dp))
         }
     }
+
+    if (showDatePicker) {
+        DateRangePickerModal(
+            initialRange = state.homeDateRange,
+            onDismiss = { showDatePicker = false },
+            onRangeSelected = { start, end ->
+                showDatePicker = false
+                onDateRangeSelected(start, end)
+            }
+        )
+    }
+}
+
+@Composable
+fun ExpenseGroupHeaderRow(
+    title: String,
+    subtitle: String?,
+    totalAmount: Double,
+    accentColorHex: Long? = null,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp, bottom = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (accentColorHex != null) {
+                Box(
+                    modifier = Modifier
+                        .size(10.dp)
+                        .clip(CircleShape)
+                        .background(Color(accentColorHex))
+                )
+            }
+            Column {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+        Text(
+            text = FormatUtils.formatAmount(totalAmount),
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.primary
+        )
+    }
 }
 
 @Composable
 private fun TodaySummaryHeader(
     todayTotal: Double,
     todayCount: Int,
-    currencyCode: String,
     onOpenReports: () -> Unit
 ) {
     Card(
@@ -224,7 +341,7 @@ private fun TodaySummaryHeader(
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = FormatUtils.formatMoney(todayTotal, currencyCode),
+                    text = FormatUtils.formatAmount(todayTotal),
                     style = MaterialTheme.typography.headlineLarge,
                     color = MaterialTheme.colorScheme.onPrimary
                 )
@@ -273,10 +390,13 @@ private fun SmartEntryCard(
     onInputChanged: (String) -> Unit,
     onSaveClick: () -> Unit,
     onVoiceToggle: () -> Unit,
-    onCategoryOverride: (ExpenseCategory?) -> Unit
+    onCategoryOverride: (ExpenseCategory?) -> Unit,
+    onCategorySuggestionClick: (CategorySuggestion) -> Unit,
+    onCreateCategory: (String) -> Unit
 ) {
     val isListening = state.voiceState is VoiceState.Listening
     var showCategoryPicker by remember { mutableStateOf(false) }
+    var customCatDraft by remember { mutableStateOf("") }
 
     val pulseTransition = rememberInfiniteTransition(label = "micPulse")
     val pulseScale by pulseTransition.animateFloat(
@@ -297,7 +417,7 @@ private fun SmartEntryCard(
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -383,6 +503,58 @@ private fun SmartEntryCard(
                 }
             }
 
+            // Live Category Suggestions while typing
+            AnimatedVisibility(visible = state.categorySuggestions.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Category suggestions",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        state.categorySuggestions.forEach { suggestion ->
+                            val isSelected = state.categoryOverride?.id == suggestion.category.id ||
+                                state.parsedPreview?.category?.id == suggestion.category.id
+                            SuggestionChip(
+                                onClick = { onCategorySuggestionClick(suggestion) },
+                                label = {
+                                    Text(
+                                        text = if (suggestion.willAutoCreate) {
+                                            "${suggestion.category.displayName} • auto"
+                                        } else {
+                                            suggestion.category.displayName
+                                        },
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (suggestion.willAutoCreate) {
+                                            Icons.Rounded.AutoAwesome
+                                        } else {
+                                            suggestion.category.icon()
+                                        },
+                                        contentDescription = null,
+                                        tint = suggestion.category.color(),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                border = if (isSelected) {
+                                    BorderStroke(1.5.dp, suggestion.category.color())
+                                } else {
+                                    null
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
             AnimatedVisibility(visible = isListening) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
@@ -465,7 +637,7 @@ private fun SmartEntryCard(
                                     }
                                 }
                                 Text(
-                                    text = FormatUtils.formatMoney(preview.amount, preview.currency),
+                                    text = FormatUtils.formatAmount(preview.amount),
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.primary
@@ -473,21 +645,47 @@ private fun SmartEntryCard(
                             }
 
                             AnimatedVisibility(visible = showCategoryPicker) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    ExpenseCategory.entries.forEach { cat ->
-                                        FilterChip(
-                                            selected = preview.category == cat,
-                                            onClick = {
-                                                onCategoryOverride(cat)
-                                                showCategoryPicker = false
-                                            },
-                                            label = { Text(cat.shortName, style = MaterialTheme.typography.labelSmall) }
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        state.categories.forEach { cat ->
+                                            FilterChip(
+                                                selected = preview.category.id == cat.id,
+                                                onClick = {
+                                                    onCategoryOverride(cat)
+                                                    showCategoryPicker = false
+                                                },
+                                                label = { Text(cat.shortName, style = MaterialTheme.typography.labelSmall) }
+                                            )
+                                        }
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        OutlinedTextField(
+                                            value = customCatDraft,
+                                            onValueChange = { customCatDraft = it },
+                                            placeholder = { Text("New category name") },
+                                            singleLine = true,
+                                            modifier = Modifier.weight(1f),
+                                            shape = RoundedCornerShape(12.dp)
                                         )
+                                        OutlinedButton(
+                                            enabled = customCatDraft.isNotBlank(),
+                                            onClick = {
+                                                onCreateCategory(customCatDraft)
+                                                customCatDraft = ""
+                                                showCategoryPicker = false
+                                            }
+                                        ) {
+                                            Text("Add")
+                                        }
                                     }
                                 }
                             }
@@ -640,7 +838,7 @@ fun ExpenseRowCard(
 
             Column(horizontalAlignment = Alignment.End) {
                 Text(
-                    text = FormatUtils.formatMoney(expense.amount, expense.currency),
+                    text = FormatUtils.formatAmount(expense.amount),
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
@@ -690,7 +888,7 @@ private fun EmptySpendingCard(
                 color = MaterialTheme.colorScheme.onSurface
             )
             Text(
-                text = "Type something like \"Coffee 65\" or tap the orange mic button and speak naturally. Everything stays private in your local database.",
+                text = "Type something like \"Coffee 65\" or tap the orange mic button. Repeated item names automatically create their own category, and everything stays safely saved on your device.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

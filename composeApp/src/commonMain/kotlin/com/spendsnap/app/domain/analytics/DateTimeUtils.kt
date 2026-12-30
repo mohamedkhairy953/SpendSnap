@@ -1,6 +1,5 @@
 package com.spendsnap.app.domain.analytics
 
-import com.spendsnap.app.domain.model.SupportedCurrency
 import kotlinx.datetime.Clock
 import kotlinx.datetime.DatePeriod
 import kotlinx.datetime.Instant
@@ -15,24 +14,18 @@ import kotlin.math.roundToLong
 
 object FormatUtils {
 
-    fun formatMoney(amount: Double, currencyCode: String): String {
-        val currency = SupportedCurrency.fromCode(currencyCode)
-        return formatMoney(amount, currency)
-    }
-
-    fun formatMoney(amount: Double, currency: SupportedCurrency): String {
+    fun formatAmount(amount: Double): String {
         val sign = if (amount < 0) "-" else ""
-        val formattedNumber = formatNumber(abs(amount))
-        return "$sign${currency.symbol}$formattedNumber"
+        return "$sign${formatNumber(abs(amount))}"
     }
 
-    fun formatCompactMoney(amount: Double, currency: SupportedCurrency): String {
+    fun formatCompactAmount(amount: Double): String {
         val absVal = abs(amount)
         val sign = if (amount < 0) "-" else ""
         return when {
-            absVal >= 1_000_000 -> "$sign${currency.symbol}${formatOneDecimal(absVal / 1_000_000.0)}M"
-            absVal >= 10_000 -> "$sign${currency.symbol}${formatOneDecimal(absVal / 1_000.0)}k"
-            else -> formatMoney(amount, currency)
+            absVal >= 1_000_000 -> "$sign${formatOneDecimal(absVal / 1_000_000.0)}M"
+            absVal >= 10_000 -> "$sign${formatOneDecimal(absVal / 1_000.0)}k"
+            else -> formatAmount(amount)
         }
     }
 
@@ -74,7 +67,20 @@ object FormatUtils {
         return when (date) {
             today -> "Today"
             today.minus(DatePeriod(days = 1)) -> "Yesterday"
-            else -> "${monthShortName(date.month)} ${date.dayOfMonth}, ${date.year}"
+            else -> formatDateShort(date)
+        }
+    }
+
+    fun formatDateShort(date: LocalDate): String =
+        "${monthShortName(date.month)} ${date.dayOfMonth}, ${date.year}"
+
+    fun formatDateRange(start: LocalDate, end: LocalDate): String {
+        return if (start == end) {
+            formatDateShort(start)
+        } else if (start.year == end.year) {
+            "${monthShortName(start.month)} ${start.dayOfMonth} – ${monthShortName(end.month)} ${end.dayOfMonth}, ${end.year}"
+        } else {
+            "${formatDateShort(start)} – ${formatDateShort(end)}"
         }
     }
 

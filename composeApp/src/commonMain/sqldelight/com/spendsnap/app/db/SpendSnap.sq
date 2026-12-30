@@ -1,8 +1,8 @@
 CREATE TABLE ExpenseEntity (
     id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
     title TEXT NOT NULL,
+    normalized_title TEXT NOT NULL DEFAULT '',
     amount REAL NOT NULL,
-    currency TEXT NOT NULL DEFAULT 'EGP',
     category TEXT NOT NULL,
     raw_input TEXT NOT NULL DEFAULT '',
     input_source TEXT NOT NULL DEFAULT 'TEXT',
@@ -11,6 +11,16 @@ CREATE TABLE ExpenseEntity (
 
 CREATE INDEX expense_created_at_idx ON ExpenseEntity(created_at_epoch_ms DESC);
 CREATE INDEX expense_category_idx ON ExpenseEntity(category);
+CREATE INDEX expense_normalized_title_idx ON ExpenseEntity(normalized_title);
+
+CREATE TABLE CategoryEntity (
+    id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    normalized_name TEXT NOT NULL UNIQUE,
+    color_hex INTEGER NOT NULL,
+    is_custom INTEGER NOT NULL DEFAULT 1,
+    created_at_epoch_ms INTEGER NOT NULL
+);
 
 CREATE TABLE AppSettingEntity (
     setting_key TEXT NOT NULL PRIMARY KEY,
@@ -30,8 +40,12 @@ selectExpenseById:
 SELECT * FROM ExpenseEntity
 WHERE id = :id;
 
+countExpensesByNormalizedTitle:
+SELECT COUNT(*) FROM ExpenseEntity
+WHERE normalized_title = :normalizedTitle;
+
 insertExpense:
-INSERT INTO ExpenseEntity(title, amount, currency, category, raw_input, input_source, created_at_epoch_ms)
+INSERT INTO ExpenseEntity(title, normalized_title, amount, category, raw_input, input_source, created_at_epoch_ms)
 VALUES (?, ?, ?, ?, ?, ?, ?);
 
 lastInsertRowId:
@@ -39,8 +53,13 @@ SELECT last_insert_rowid();
 
 updateExpense:
 UPDATE ExpenseEntity
-SET title = ?, amount = ?, currency = ?, category = ?, raw_input = ?, created_at_epoch_ms = ?
+SET title = ?, normalized_title = ?, amount = ?, category = ?, raw_input = ?, created_at_epoch_ms = ?
 WHERE id = ?;
+
+updateCategoryForNormalizedTitle:
+UPDATE ExpenseEntity
+SET category = ?
+WHERE normalized_title = ?;
 
 deleteExpenseById:
 DELETE FROM ExpenseEntity
@@ -48,6 +67,22 @@ WHERE id = ?;
 
 deleteAllExpenses:
 DELETE FROM ExpenseEntity;
+
+selectAllCategories:
+SELECT * FROM CategoryEntity
+ORDER BY is_custom ASC, name COLLATE NOCASE ASC;
+
+selectCategoryByNormalizedName:
+SELECT * FROM CategoryEntity
+WHERE normalized_name = :normalizedName;
+
+insertCategoryIgnore:
+INSERT OR IGNORE INTO CategoryEntity(name, normalized_name, color_hex, is_custom, created_at_epoch_ms)
+VALUES (?, ?, ?, ?, ?);
+
+deleteCustomCategories:
+DELETE FROM CategoryEntity
+WHERE is_custom = 1;
 
 selectAllSettings:
 SELECT * FROM AppSettingEntity;
